@@ -2,7 +2,6 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import jwt from "jsonwebtoken";
-import { GoogleGenAI } from "@google/genai";
 import { connectToDatabase, isDbConnected } from "./utils/db.js";
 import Product from "./models/Product.js";
 import Order from "./models/Order.js";
@@ -298,28 +297,48 @@ async function callGemini({ question, scope, ragSources = [], liveFactsText = ""
     }
     parts.push(`[CUSTOMER_QUESTION]\n${question}`);
 
-    const ai = new GoogleGenAI({ apiKey });
     for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-            const resp = await ai.models.generateContent({
-                model,
-                contents: parts.join("\n\n"),
-                config: { systemInstruction, temperature: scope === "external" ? 0.4 : 0.2 }
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+            const resp = await fetch(url, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": apiKey
+                },
+                body: JSON.stringify({
+                    system_instruction: { parts: [{ text: systemInstruction }] },
+                    contents: [{ role: "user", parts: [{ text: parts.join("\n\n") }] }],
+                    generationConfig: { temperature: scope === "external" ? 0.4 : 0.2 }
+                }),
+                signal: AbortSignal.timeout(15000)
             });
-            const text = (resp && resp.text ? resp.text : "").trim();
+
+            if (!resp.ok) {
+                if (resp.status === 404 && model !== "gemini-3.5-flash-lite" && attempt < 2) {
+                    model = "gemini-3.5-flash-lite";
+                    continue;
+                }
+                if ((resp.status === 429 || resp.status === 503) && attempt < 2) {
+                    await new Promise(r => setTimeout(r, 400));
+                    continue;
+                }
+                return { ok: false, reason: resp.status === 429 ? "rate_limited" : "api_error" };
+            }
+
+            const data = await resp.json();
+            const text = (data?.candidates?.[0]?.content?.parts || [])
+                .map(p => p.text || "")
+                .join("")
+                .trim();
             if (text) return { ok: true, answer: text, model };
             return { ok: false, reason: "empty_response" };
-        } catch (err) {
-            const st = err?.status || err?.code;
-            if (st === 404 && model !== "gemini-3.5-flash-lite" && attempt < 2) {
-                model = "gemini-3.5-flash-lite";
+        } catch (_err) {
+            if (attempt < 2) {
+                await new Promise(r => setTimeout(r, 350));
                 continue;
             }
-            if ((st === 429 || st === 503) && attempt < 2) {
-                await new Promise(r => setTimeout(r, 400));
-                continue;
-            }
-            return { ok: false, reason: st === 429 ? "rate_limited" : "api_error" };
+            return { ok: false, reason: "api_error" };
         }
     }
     return { ok: false, reason: "api_error" };
