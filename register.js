@@ -87,7 +87,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (response.ok && data.success) {
                     showAlert(data.message || "Registration successful! Welcome to B Market.", "success");
 
-                    // Save customer profile for future convenience
+                    // Save customer profile and JWT token for future convenience
+                    if (data.token && typeof setBMarketAuthToken === "function") {
+                        setBMarketAuthToken(data.token);
+                    }
                     setLoggedInCustomer(data.user);
 
                     setTimeout(() => {

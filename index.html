@@ -150,7 +150,59 @@
                 </div>
             </div>
             <div class="fk-slide-right">
-                <img src="image/fruit.jpg" alt="Fresh Farm Produce" onerror="this.src='image/vfrt.webp'">
+                <div class="fk-hero-image-card">
+                    <img src="image/fruit.jpg" alt="Fresh Farm Produce" onerror="this.src='image/vfrt.webp'">
+                </div>
+
+                <!-- B MARKET AI ASSISTANT (Positioned Right of Hero Image) -->
+                <aside class="bm-rag-assistant" id="bmarketRagWidget" aria-label="B Market AI Assistant">
+                    <div class="bm-rag-header">
+                        <div class="bm-rag-title-group">
+                            <span class="bm-rag-avatar" aria-hidden="true">🌿</span>
+                            <div>
+                                <h3>B Market AI Assistant</h3>
+                                <span class="bm-rag-status" id="ragStatusPill">
+                                    <span class="bm-status-dot"></span>
+                                    <span id="ragStatusText">RAG + Live Store</span>
+                                </span>
+                            </div>
+                        </div>
+                        <button type="button" class="bm-rag-clear-btn" id="ragClearBtn" title="Clear chat" aria-label="Clear chat">
+                            ↺
+                        </button>
+                    </div>
+
+                    <div class="bm-rag-messages" id="ragMessages" role="log" aria-live="polite">
+                        <div class="bm-msg bm-msg-ai">
+                            <div class="bm-msg-bubble">
+                                Namaste! I'm your <strong>B Market Assistant</strong>. Ask me about live produce prices &amp; stock, Paderu &amp; Araku farmer harvests, UPI/COD payments, delivery times, or your orders.
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bm-rag-suggestions" id="ragSuggestions" aria-label="Suggested questions">
+                        <button type="button" class="bm-chip" data-question="What is the current price and stock of Organic Sweet Mangoes?">🥭 Mango price &amp; stock?</button>
+                        <button type="button" class="bm-chip" data-question="Does B Market sell coffee, and how is coffee cultivated?">☕ Coffee &amp; cultivation?</button>
+                        <button type="button" class="bm-chip" data-question="What payment methods does B Market accept and how long does delivery take?">🚚 Delivery &amp; UPI/COD?</button>
+                        <button type="button" class="bm-chip" data-question="How can I contact Paderu farmers directly for wholesale orders?">🌾 Paderu farmer contact?</button>
+                        <button type="button" class="bm-chip" data-question="What is my order status?">📦 My order status</button>
+                    </div>
+
+                    <form class="bm-rag-input-row" id="ragChatForm">
+                        <input
+                            type="text"
+                            id="ragQuestionInput"
+                            class="bm-rag-input"
+                            placeholder="Ask about prices, stock, delivery, farmers..."
+                            autocomplete="off"
+                            maxlength="500"
+                            required
+                        >
+                        <button type="submit" id="ragSendBtn" class="bm-rag-send-btn" title="Send question" aria-label="Send question">
+                            ➤
+                        </button>
+                    </form>
+                </aside>
             </div>
         </div>
     </section>
@@ -383,10 +435,11 @@
     </script>
 
     <!-- SCRIPTS -->
-    <script src="auth-state.js?v=2.1.0"></script>
+    <script src="auth-state.js?v=2.2.0"></script>
     <script src="script.js"></script>
     <script src="contact.js?v=2.1.0"></script>
     <script src="category.js"></script>
+    <script src="rag-assistant.js?v=1.1.0"></script>
 
 </body>
 

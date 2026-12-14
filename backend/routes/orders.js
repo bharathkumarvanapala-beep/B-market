@@ -76,12 +76,27 @@ router.post("/", async (req, res) => {
 
         let savedOrder = null;
 
+        let authenticatedUserId = null;
+        const authHeader = req.headers.authorization;
+        if (authHeader?.startsWith("Bearer ")) {
+            try {
+                const jwtSecret = process.env.JWT_SECRET || "bmarket_jwt_secret_dev_key_2026_secure";
+                const payload = jwt.verify(authHeader.slice(7), jwtSecret);
+                if (payload && payload.id && mongoose.Types.ObjectId.isValid(String(payload.id))) {
+                    authenticatedUserId = payload.id;
+                }
+            } catch (_jwtErr) {
+                // Allow guest checkout even if token expired
+            }
+        }
+
         if (isDbConnected()) {
             try {
                 savedOrder = await Order.create({
                     orderId,
                     orderNumber: orderId,
                     transactionId,
+                    ...(authenticatedUserId ? { userId: authenticatedUserId } : {}),
                     customer: {
                         name: customer.name || "Valued Customer",
                         mobile: customer.mobile || "",

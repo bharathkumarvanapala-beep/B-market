@@ -67,7 +67,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (response.ok && data.success) {
                     showAlert(data.message || "Login successful!", "success");
 
-                    // Save customer session for future convenience
+                    // Save customer session and JWT token for future convenience
+                    if (data.token && typeof setBMarketAuthToken === "function") {
+                        setBMarketAuthToken(data.token);
+                    }
                     setLoggedInCustomer(data.user);
 
                     setTimeout(() => {

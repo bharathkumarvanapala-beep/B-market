@@ -7,4 +7,6 @@
 /api/orders      /.netlify/functions/orders 200
 /api/orders/*    /.netlify/functions/orders/:splat 200
 /api/auth/*      /.netlify/functions/auth/:splat 200
+/api/rag         /.netlify/functions/rag 200
+/api/rag/*       /.netlify/functions/rag/:splat 200
 /api/health      /.netlify/functions/health 200

@@ -98,8 +98,8 @@
             return DEFAULT_PUBLIC_BACKEND_URL.replace(/\/+$/, "");
         }
 
-        // Priority 5: Running directly on backend server port 5000
-        if (loc && loc.port === "5000") {
+        // Priority 5: Running directly on Express backend server (port 5000 or 5001)
+        if (loc && (loc.port === "5000" || loc.port === "5001")) {
             return "";
         }
 

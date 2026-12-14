@@ -894,11 +894,17 @@ document.addEventListener("DOMContentLoaded", function () {
                     }
 
                     // Send order to backend API for database persistence and email invoice dispatch
+                    const orderHeaders = { "Content-Type": "application/json" };
+                    const authToken = typeof getBMarketAuthToken === "function"
+                        ? getBMarketAuthToken()
+                        : (localStorage.getItem("bmarket_token") || "");
+                    if (authToken) {
+                        orderHeaders["Authorization"] = `Bearer ${authToken}`;
+                    }
+
                     const response = await fetch(getBackendUrl("/api/orders"), {
                         method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
+                        headers: orderHeaders,
                         body: JSON.stringify(completedOrder)
                     });
 

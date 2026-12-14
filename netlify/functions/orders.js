@@ -1,4 +1,6 @@
 import nodemailer from "nodemailer";
+import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
 import { connectToDatabase, isDbConnected } from "./utils/db.js";
 import Order from "./models/Order.js";
 
@@ -77,12 +79,28 @@ export async function handler(event, context) {
                 image: item.image || "image/fruit.jpg"
             }));
 
+            let authenticatedUserId = null;
+            const authHeader = event.headers?.authorization || event.headers?.Authorization || "";
+            if (authHeader.startsWith("Bearer ")) {
+                const token = authHeader.slice(7).trim();
+                for (const secret of [process.env.JWT_SECRET, "bmarket_jwt_secret_dev_key_2026_secure", "bmarket_default_secret_2026"].filter(Boolean)) {
+                    try {
+                        const payload = jwt.verify(token, secret);
+                        if (payload && payload.id && mongoose.Types.ObjectId.isValid(String(payload.id))) {
+                            authenticatedUserId = payload.id;
+                            break;
+                        }
+                    } catch (_e) {}
+                }
+            }
+
             let savedOrder = null;
             if (isDbConnected()) {
                 savedOrder = await Order.create({
                     orderId,
                     orderNumber: orderId,
                     transactionId,
+                    ...(authenticatedUserId ? { userId: authenticatedUserId } : {}),
                     customer: {
                         name: customer.name || "Valued Customer",
                         mobile: customer.mobile || "",

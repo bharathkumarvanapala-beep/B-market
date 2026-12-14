@@ -9,6 +9,21 @@ frontend/.env
 frontend/.env.*
 !frontend/.env.example
 
+# Python virtual environments & RAG caches
+.venv/
+**/.venv/
+venv/
+**/venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Vector database & local RAG storage
+chroma_db/
+**/chroma_db/
+*.sqlite3
+*.sqlite3-journal
+
 # Dependencies
 node_modules/
 **/node_modules/

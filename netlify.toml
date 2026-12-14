@@ -3,6 +3,9 @@
   functions = "netlify/functions"
   command = "npm run build"
 
+[functions]
+  included_files = ["netlify/functions/data/**"]
+
 # Netlify Serverless API Functions Routing
 [[redirects]]
   from = "/api/enquiry"
@@ -43,6 +46,18 @@
 [[redirects]]
   from = "/api/auth/*"
   to = "/.netlify/functions/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/rag"
+  to = "/.netlify/functions/rag"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/rag/*"
+  to = "/.netlify/functions/rag/:splat"
   status = 200
   force = true
 

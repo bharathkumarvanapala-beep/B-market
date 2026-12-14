@@ -21,8 +21,27 @@ function setLoggedInCustomer(user) {
     updateHeaderCustomerUI();
 }
 
+function getBMarketAuthToken() {
+    try {
+        return localStorage.getItem("bmarket_token") || "";
+    } catch (e) {
+        return "";
+    }
+}
+
+function setBMarketAuthToken(token) {
+    try {
+        if (token) {
+            localStorage.setItem("bmarket_token", String(token));
+        } else {
+            localStorage.removeItem("bmarket_token");
+        }
+    } catch (e) {}
+}
+
 function customerLogout() {
     localStorage.removeItem("bmarket_user");
+    localStorage.removeItem("bmarket_token");
     updateHeaderCustomerUI();
     if (typeof window !== "undefined" && window.location && typeof window.location.reload === "function") {
         window.location.reload();
@@ -34,6 +53,8 @@ function logoutCustomer() {
 if (typeof window !== "undefined") {
     window.customerLogout = customerLogout;
     window.logoutCustomer = logoutCustomer;
+    window.getBMarketAuthToken = getBMarketAuthToken;
+    window.setBMarketAuthToken = setBMarketAuthToken;
 }
 
 function updateHeaderCustomerUI() {
