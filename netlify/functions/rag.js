@@ -8,7 +8,9 @@ import Product from "./models/Product.js";
 import Order from "./models/Order.js";
 import User from "./models/User.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FUNCTION_DIR = typeof __dirname !== "undefined"
+    ? __dirname
+    : path.dirname(fileURLToPath(import.meta.url));
 
 const CORS_HEADERS = {
     "Content-Type": "application/json",
@@ -92,12 +94,18 @@ function classifyQuestion(question) {
 }
 
 function getMasterSeedData() {
-    try {
-        const seedPath = path.join(__dirname, "data/masterProducts.json");
-        if (fs.existsSync(seedPath)) {
-            return JSON.parse(fs.readFileSync(seedPath, "utf8"));
-        }
-    } catch (_e) {}
+    const candidates = [
+        path.join(FUNCTION_DIR, "data/masterProducts.json"),
+        path.resolve(process.cwd(), "netlify/functions/data/masterProducts.json"),
+        path.resolve(process.cwd(), "backend/data/masterProducts.json")
+    ];
+    for (const seedPath of candidates) {
+        try {
+            if (fs.existsSync(seedPath)) {
+                return JSON.parse(fs.readFileSync(seedPath, "utf8"));
+            }
+        } catch (_e) {}
+    }
     return [];
 }
 
