@@ -4,7 +4,9 @@ import { fileURLToPath } from "url";
 import { connectToDatabase, isDbConnected } from "./utils/db.js";
 import Product from "./models/Product.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FUNCTION_DIR = typeof __dirname !== "undefined"
+    ? __dirname
+    : path.dirname(fileURLToPath(import.meta.url));
 
 const CORS_HEADERS = {
     "Content-Type": "application/json",
@@ -14,13 +16,19 @@ const CORS_HEADERS = {
 };
 
 function getMasterSeedData() {
-    try {
-        const seedPath = path.join(__dirname, "data/masterProducts.json");
-        if (fs.existsSync(seedPath)) {
-            return JSON.parse(fs.readFileSync(seedPath, "utf8"));
+    const candidates = [
+        path.join(FUNCTION_DIR, "data/masterProducts.json"),
+        path.resolve(process.cwd(), "netlify/functions/data/masterProducts.json"),
+        path.resolve(process.cwd(), "backend/data/masterProducts.json")
+    ];
+    for (const seedPath of candidates) {
+        try {
+            if (fs.existsSync(seedPath)) {
+                return JSON.parse(fs.readFileSync(seedPath, "utf8"));
+            }
+        } catch (e) {
+            console.warn("Could not read masterProducts.json:", e.message);
         }
-    } catch (e) {
-        console.warn("Could not read masterProducts.json:", e.message);
     }
     return [];
 }
