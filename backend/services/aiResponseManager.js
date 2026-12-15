@@ -78,7 +78,7 @@ function buildRetrievalOnlyAnswer(question, ragMatches, liveContext, extraNote =
     return lines.join("\n");
 }
 
-function mapSources(matches) {
+function mapCitations(matches) {
     return (matches || []).map(m => ({
         title: m.title || m.metadata?.title || "B Market Record",
         pageUrl: m.pageUrl || m.metadata?.pageUrl || "",
@@ -86,6 +86,29 @@ function mapSources(matches) {
         score: m.score,
         snippet: (m.snippet || m.text || "").slice(0, 240)
     }));
+}
+
+function buildSourceFlags({ rag = false, gemini = false, mongodb = false, ollama = false } = {}) {
+    return {
+        rag: Boolean(rag),
+        gemini: Boolean(gemini),
+        mongodb: Boolean(mongodb),
+        ollama: Boolean(ollama)
+    };
+}
+
+function deriveActualRoute(flags, suffix = "") {
+    const active = [];
+    if (flags.rag) active.push("rag");
+    if (flags.gemini) active.push("gemini");
+    if (flags.mongodb) active.push("mongodb");
+    if (flags.ollama) active.push("ollama");
+
+    if (active.length === 0) {
+        return suffix || "no_source";
+    }
+    const base = active.length === 1 && !suffix ? `${active[0]}_only` : active.join("_");
+    return suffix ? `${base}_${suffix}` : base;
 }
 
 function formatLiveDataPayload(liveContext) {
@@ -108,7 +131,7 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
     // 1. Live MongoDB facts (only when relevant + authorization enforced for orders)
     const liveContext =
         scope === "external"
-            ? { liveProducts: [], productDataSource: null, farmerListings: null, orderResult: null, liveFactsText: "" }
+            ? { liveProducts: [], productDataSource: null, farmerListings: null, orderResult: null, mongoUsed: false, liveFactsText: "" }
             : await liveDataService.retrieveLiveContextForQuestion(question, user);
 
     // 2. Semantic ChromaDB retrieval for internal & hybrid questions
@@ -130,10 +153,12 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
         }
     }
 
-    const sources = mapSources(ragMatches);
+    const citations = mapCitations(ragMatches);
     const liveData = formatLiveDataPayload(liveContext);
+    const mongoUsed = Boolean(liveContext.mongoUsed);
+    const ragUsed = ragMatches.length > 0;
     const hasInternalEvidence =
-        ragMatches.length > 0 ||
+        ragUsed ||
         (liveContext.liveProducts && liveContext.liveProducts.length > 0) ||
         Boolean(liveContext.farmerListings) ||
         Boolean(liveContext.orderResult);
@@ -148,11 +173,14 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
         });
 
         if (geminiRes.ok) {
+            const sourceFlags = buildSourceFlags({ gemini: true });
             return {
                 success: true,
                 question,
                 answer: geminiRes.answer,
-                sources: [],
+                sources: sourceFlags,
+                citations: [],
+                route: deriveActualRoute(sourceFlags),
                 grounded: false,
                 scope: "external",
                 mode: "gemini_external",
@@ -172,11 +200,13 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
             }
         } catch (_e) {}
 
+        const fallbackRagUsed = fallbackMatches.length > 0;
+        const fallbackFlags = buildSourceFlags({ rag: fallbackRagUsed });
         return {
             success: true,
             question,
             answer:
-                fallbackMatches.length > 0
+                fallbackRagUsed
                     ? buildRetrievalOnlyAnswer(
                         question,
                         fallbackMatches,
@@ -184,8 +214,10 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
                         `External Gemini AI is unavailable (${geminiRes.message}); showing related B Market records only.`
                     )
                     : `General AI responses via Gemini are temporarily unavailable (${geminiRes.message}). Right now I can answer questions about B Market products, live prices & stock, Paderu/Araku sourcing, payments, delivery, and your orders.`,
-            sources: mapSources(fallbackMatches),
-            grounded: fallbackMatches.length > 0,
+            sources: fallbackFlags,
+            citations: mapCitations(fallbackMatches),
+            route: deriveActualRoute(fallbackFlags, fallbackRagUsed ? "fallback" : "gemini_unavailable"),
+            grounded: fallbackRagUsed,
             scope: "external",
             mode: "rag_fallback_gemini_unavailable",
             geminiUsed: false,
@@ -206,12 +238,19 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
         });
 
         if (geminiHybrid.ok) {
+            const sourceFlags = buildSourceFlags({
+                rag: ragUsed,
+                gemini: true,
+                mongodb: mongoUsed
+            });
             return {
                 success: true,
                 question,
                 answer: geminiHybrid.answer,
-                sources,
-                grounded: hasInternalEvidence,
+                sources: sourceFlags,
+                citations,
+                route: deriveActualRoute(sourceFlags),
+                grounded: ragUsed || mongoUsed,
                 scope: "hybrid",
                 mode: "hybrid_rag_gemini",
                 geminiUsed: true,
@@ -224,13 +263,26 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
         if (ragAvailable && ragChunkCount > 0 && hasInternalEvidence) {
             try {
                 const ragReply = await ragClient.generateRagAnswer(question, liveContext.liveFactsText, 5);
+                const replyCitations = mapCitations(
+                    Array.isArray(ragReply.sources) && ragReply.sources.length > 0
+                        ? ragReply.sources
+                        : ragMatches
+                );
+                const ollamaRagUsed = ragUsed || (Array.isArray(ragReply.sources) && ragReply.sources.length > 0);
+                const sourceFlags = buildSourceFlags({
+                    rag: ollamaRagUsed,
+                    mongodb: mongoUsed,
+                    ollama: true
+                });
                 return {
                     success: true,
                     question,
                     answer:
                         `${ragReply.answer}\n\n` +
                         `_Note: External general AI (Gemini) is currently unavailable (${geminiHybrid.message}), so the answer above reflects verified B Market store records and live database data only._`,
-                    sources: ragReply.sources || sources,
+                    sources: sourceFlags,
+                    citations: replyCitations,
+                    route: deriveActualRoute(sourceFlags),
                     grounded: true,
                     scope: "hybrid",
                     mode: "hybrid_rag_ollama_fallback",
@@ -239,6 +291,10 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
                     liveData
                 };
             } catch (_ollamaErr) {
+                const sourceFlags = buildSourceFlags({
+                    rag: ragUsed,
+                    mongodb: mongoUsed
+                });
                 return {
                     success: true,
                     question,
@@ -248,8 +304,10 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
                         liveContext,
                         `Both Gemini and local Ollama are currently unavailable (${geminiHybrid.message}); showing raw retrieved B Market facts.`
                     ),
-                    sources,
-                    grounded: true,
+                    sources: sourceFlags,
+                    citations,
+                    route: deriveActualRoute(sourceFlags, "retrieval_fallback"),
+                    grounded: ragUsed || mongoUsed,
                     scope: "hybrid",
                     mode: "retrieval_only_fallback",
                     geminiUsed: false,
@@ -264,13 +322,16 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
     // ROUTE C: INTERNAL B MARKET QUESTIONS -> RAG + LIVE MONGODB (OLLAMA PRIMARY)
     // =========================================================================
     if (!hasInternalEvidence && ragAvailable && ragChunkCount > 0) {
+        const noMatchFlags = buildSourceFlags();
         return {
             success: true,
             question,
             answer:
                 "I could not find verified information for that in B Market's records. " +
                 "Please check our Products/Contact pages or reach farmer Bharath Kumar Vanapala at +91 7981850491.",
-            sources: [],
+            sources: noMatchFlags,
+            citations: [],
+            route: "no_match",
             grounded: false,
             scope: "internal",
             mode: "rag",
@@ -282,11 +343,24 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
     if (ragAvailable && ragChunkCount > 0) {
         try {
             const ragReply = await ragClient.generateRagAnswer(question, liveContext.liveFactsText, 5);
+            const replyCitations = mapCitations(
+                Array.isArray(ragReply.sources) && ragReply.sources.length > 0
+                    ? ragReply.sources
+                    : ragMatches
+            );
+            const ollamaRagUsed = ragUsed || (Array.isArray(ragReply.sources) && ragReply.sources.length > 0);
+            const sourceFlags = buildSourceFlags({
+                rag: ollamaRagUsed,
+                mongodb: mongoUsed,
+                ollama: true
+            });
             return {
                 success: true,
                 question,
                 answer: ragReply.answer,
-                sources: ragReply.sources || sources,
+                sources: sourceFlags,
+                citations: replyCitations,
+                route: deriveActualRoute(sourceFlags),
                 grounded: Boolean(ragReply.grounded),
                 scope: "internal",
                 mode: liveContext.liveFactsText ? "rag+live_db" : "rag",
@@ -303,11 +377,18 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
             });
 
             if (geminiGrounded.ok) {
+                const sourceFlags = buildSourceFlags({
+                    rag: ragUsed,
+                    gemini: true,
+                    mongodb: mongoUsed
+                });
                 return {
                     success: true,
                     question,
                     answer: geminiGrounded.answer,
-                    sources,
+                    sources: sourceFlags,
+                    citations,
+                    route: deriveActualRoute(sourceFlags, "fallback"),
                     grounded: true,
                     scope: "internal",
                     mode: "rag+live_db+gemini_fallback",
@@ -317,6 +398,10 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
                 };
             }
 
+            const retrievalFlags = buildSourceFlags({
+                rag: ragUsed,
+                mongodb: mongoUsed
+            });
             return {
                 success: true,
                 question,
@@ -326,8 +411,10 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
                     liveContext,
                     "Local answer generation is unavailable right now; showing directly retrieved B Market facts."
                 ),
-                sources,
-                grounded: true,
+                sources: retrievalFlags,
+                citations,
+                route: deriveActualRoute(retrievalFlags, "retrieval_fallback"),
+                grounded: ragUsed || mongoUsed,
                 scope: "internal",
                 mode: "retrieval_only_fallback",
                 geminiUsed: false,
@@ -338,6 +425,7 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
 
     // Final safety fallback if Python RAG microservice is offline
     const legacySources = typeof legacyKeywordAsk === "function" ? await legacyKeywordAsk(question) : [];
+    const fallbackFlags = buildSourceFlags({ mongodb: mongoUsed });
     return {
         success: true,
         question,
@@ -347,7 +435,9 @@ export async function handleAiQuestion({ question, user = null, legacyKeywordAsk
             liveContext,
             "Vector RAG service is offline; showing live catalog and FAQ records."
         ),
-        sources: legacySources,
+        sources: fallbackFlags,
+        citations: mapCitations(legacySources),
+        route: deriveActualRoute(fallbackFlags, "legacy_catalog_fallback"),
         grounded: legacySources.length > 0 || Boolean(liveContext.liveProducts.length),
         scope: "internal",
         mode: "legacy_catalog_fallback",

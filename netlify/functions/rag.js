@@ -57,11 +57,16 @@ const STORE_KNOWLEDGE_DOCS = [
 ];
 
 const STOP_WORDS = new Set([
-    "a", "an", "the", "is", "are", "was", "were", "in", "on", "at", "to", "for",
-    "of", "and", "or", "with", "what", "which", "who", "where", "when", "why", "how",
-    "much", "many", "do", "does", "did", "you", "your", "we", "our", "have", "has",
-    "any", "show", "me", "tell", "about", "please", "give", "need", "want", "get",
+    "a", "an", "the", "is", "are", "was", "were", "am", "be", "been", "being",
+    "in", "on", "at", "to", "for", "of", "and", "or", "by", "as", "if", "so", "up",
+    "with", "what", "which", "who", "where", "when", "why", "how",
+    "much", "many", "do", "does", "did", "you", "your", "we", "our", "us",
+    "it", "its", "he", "she", "they", "them", "have", "has", "had",
+    "any", "all", "also", "more", "most", "very", "just",
+    "show", "me", "tell", "about", "please", "give", "need", "want", "get",
     "find", "can", "could", "will", "would", "from", "this", "that", "there",
+    "help", "helps", "helping", "make", "makes", "made", "current", "currently",
+    "difference", "between", "special", "good", "best", "info", "information",
     "b", "market", "bmarket", "website", "store", "shop", "online",
     "price", "prices", "cost", "rate", "stock", "available", "availability", "status",
     "sell", "selling", "offer", "offers", "accept", "take", "takes", "long", "time",
@@ -174,9 +179,16 @@ async function searchProducts({ query = "", source = "", limit = 6 } = {}) {
                     const stem = kw.length >= 5 && kw.endsWith("es")
                         ? kw.slice(0, -2)
                         : (kw.length >= 4 && kw.endsWith("s") ? kw.slice(0, -1) : kw);
-                    if (nameLower.includes(kw) || nameLower.includes(stem)) score += 3;
-                    else if (catLower.includes(kw) || catLower.includes(stem)) score += 2;
-                    else if (new RegExp(`\\b${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(descLower)) score += 1;
+                    const escapedKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    const escapedStem = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    const matchesField = (haystack) =>
+                        kw.length <= 3
+                            ? new RegExp(`\\b(?:${escapedKw}|${escapedStem})\\b`, "i").test(haystack)
+                            : (haystack.includes(kw) || haystack.includes(stem));
+
+                    if (matchesField(nameLower)) score += 3;
+                    else if (matchesField(catLower)) score += 2;
+                    else if (new RegExp(`\\b${escapedStem}\\b`).test(descLower)) score += 1;
                 }
                 return { product: p, score };
             })
@@ -269,7 +281,27 @@ async function getAuthorizedOrders(user, orderId = "") {
         .select("orderId status paymentMethod paymentStatus total items date")
         .lean();
 
-    return { authorized: true, orders };
+    return { authorized: true, dataSource: "mongodb_live", orders };
+}
+
+function buildSourceFlags({ rag = false, gemini = false, mongodb = false, ollama = false } = {}) {
+    return {
+        rag: Boolean(rag),
+        gemini: Boolean(gemini),
+        mongodb: Boolean(mongodb),
+        ollama: Boolean(ollama)
+    };
+}
+
+function deriveActualRoute(flags, suffix = "") {
+    const active = [];
+    if (flags.rag) active.push("rag");
+    if (flags.gemini) active.push("gemini");
+    if (flags.mongodb) active.push("mongodb");
+    if (flags.ollama) active.push("ollama");
+    if (active.length === 0) return suffix || "no_match";
+    const base = active.length === 1 && !suffix ? `${active[0]}_only` : active.join("_");
+    return suffix ? `${base}_${suffix}` : base;
 }
 
 function getGeminiKey() {
@@ -532,13 +564,23 @@ export async function handler(event, context) {
         }
 
         const liveFactsText = factLines.join("\n");
-        const hasInternalEvidence = ragSources.length > 0 || liveProducts.length > 0 || Boolean(orderAccess);
+        const ragUsed = ragSources.length > 0;
+        const mongoUsed =
+            (productDataSource === "mongodb_live" && liveProducts.length > 0) ||
+            Boolean(orderAccess && orderAccess.authorized && orderAccess.dataSource === "mongodb_live");
+        const hasInternalEvidence = ragUsed || liveProducts.length > 0 || Boolean(orderAccess);
 
         // Try Gemini for external, hybrid, or internal synthesis when configured
         if (scope === "external" || scope === "hybrid" || hasInternalEvidence) {
             const gemRes = await callGemini({ question, scope, ragSources, liveFactsText });
             if (gemRes.ok) {
                 const mode = scope === "hybrid" ? "hybrid_rag_gemini" : (scope === "external" ? "gemini_external" : "rag+live_db");
+                const sourceFlags = buildSourceFlags({
+                    rag: ragUsed,
+                    gemini: true,
+                    mongodb: mongoUsed,
+                    ollama: false
+                });
                 return {
                     statusCode: 200,
                     headers: CORS_HEADERS,
@@ -546,7 +588,9 @@ export async function handler(event, context) {
                         success: true,
                         question,
                         answer: gemRes.answer,
-                        sources: ragSources,
+                        sources: sourceFlags,
+                        citations: ragSources,
+                        route: deriveActualRoute(sourceFlags),
                         grounded: hasInternalEvidence,
                         scope,
                         mode,
@@ -566,6 +610,12 @@ export async function handler(event, context) {
             scope,
             geminiUnavailable: true
         });
+        const fallbackFlags = buildSourceFlags({
+            rag: ragUsed,
+            gemini: false,
+            mongodb: mongoUsed,
+            ollama: false
+        });
 
         return {
             statusCode: 200,
@@ -574,7 +624,9 @@ export async function handler(event, context) {
                 success: true,
                 question,
                 answer: fallbackAnswer,
-                sources: ragSources,
+                sources: fallbackFlags,
+                citations: ragSources,
+                route: deriveActualRoute(fallbackFlags, (ragUsed || mongoUsed) ? "fallback" : "no_match"),
                 grounded: hasInternalEvidence,
                 scope,
                 mode: liveProducts.length > 0 ? "rag+live_db" : "rag",

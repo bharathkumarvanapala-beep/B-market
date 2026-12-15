@@ -7,11 +7,16 @@ import Order from "../models/Order.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STOP_WORDS = new Set([
-    "a", "an", "the", "is", "are", "was", "were", "in", "on", "at", "to", "for",
-    "of", "and", "or", "with", "what", "which", "who", "where", "when", "why", "how",
-    "much", "many", "do", "does", "did", "you", "your", "we", "our", "have", "has",
-    "any", "show", "me", "tell", "about", "please", "give", "need", "want", "get",
+    "a", "an", "the", "is", "are", "was", "were", "am", "be", "been", "being",
+    "in", "on", "at", "to", "for", "of", "and", "or", "by", "as", "if", "so", "up",
+    "with", "what", "which", "who", "where", "when", "why", "how",
+    "much", "many", "do", "does", "did", "you", "your", "we", "our", "us",
+    "it", "its", "he", "she", "they", "them", "have", "has", "had",
+    "any", "all", "also", "more", "most", "very", "just",
+    "show", "me", "tell", "about", "please", "give", "need", "want", "get",
     "find", "can", "could", "will", "would", "from", "this", "that", "there",
+    "help", "helps", "helping", "make", "makes", "made", "current", "currently",
+    "difference", "between", "special", "good", "best", "info", "information",
     "b", "market", "bmarket", "website", "store", "shop", "online",
     "price", "prices", "cost", "rate", "stock", "available", "availability", "status",
     "sell", "selling", "offer", "offers", "accept", "take", "takes", "long", "time",
@@ -110,9 +115,16 @@ export async function searchLiveProducts({ query = "", category = "", source = "
                     const stem = kw.length >= 5 && kw.endsWith("es")
                         ? kw.slice(0, -2)
                         : (kw.length >= 4 && kw.endsWith("s") ? kw.slice(0, -1) : kw);
-                    if (nameLower.includes(kw) || nameLower.includes(stem)) score += 3;
-                    else if (catLower.includes(kw) || catLower.includes(stem)) score += 2;
-                    else if (new RegExp(`\\b${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(descLower)) score += 1;
+                    const escapedKw = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    const escapedStem = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    const matchesField = (haystack) =>
+                        kw.length <= 3
+                            ? new RegExp(`\\b(?:${escapedKw}|${escapedStem})\\b`, "i").test(haystack)
+                            : (haystack.includes(kw) || haystack.includes(stem));
+
+                    if (matchesField(nameLower)) score += 3;
+                    else if (matchesField(catLower)) score += 2;
+                    else if (new RegExp(`\\b${escapedStem}\\b`).test(descLower)) score += 1;
                 }
                 return { product: p, score };
             })
@@ -250,7 +262,7 @@ export async function retrieveLiveContextForQuestion(question, user = null) {
         }
     }
 
-    if (asksAboutFarmer) {
+    if (asksAboutFarmer && (queryKeywords.length > 0 || asksCatalog)) {
         farmerListings = await getFarmerListings({ query: question, limit: 6 });
         factLines.push(
             `Farmer Hub: ${farmerListings.farmerHub.leadFarmer}, ${farmerListings.farmerHub.region} (${farmerListings.farmerHub.phone})`
@@ -260,6 +272,10 @@ export async function retrieveLiveContextForQuestion(question, user = null) {
                 factLines.push(`- Direct Farm Item: ${p.name} — ₹${p.price}/${p.unit}, stock: ${p.stock}`);
             }
         }
+    } else if (asksAboutFarmer) {
+        factLines.push(
+            "Farmer Hub: Bharath Kumar Vanapala, Main Road, Paderu & Araku Valley, Alluri Sitharama Raju District, Andhra Pradesh - 531024 (+91 7981850491)"
+        );
     }
 
     if (asksAboutOrder) {
@@ -280,11 +296,21 @@ export async function retrieveLiveContextForQuestion(question, user = null) {
         }
     }
 
+    const mongoProductsUsed = productDataSource === "mongodb_live" && liveProducts.length > 0;
+    const mongoFarmerUsed = Boolean(
+        asksAboutFarmer &&
+        farmerListings?.dataSource === "mongodb_live" &&
+        farmerListings.listings.length > 0 &&
+        liveProducts.length === 0
+    );
+    const mongoOrdersUsed = Boolean(orderResult && orderResult.authorized && orderResult.dataSource === "mongodb_live");
+
     return {
         liveProducts,
         productDataSource,
         farmerListings,
         orderResult,
+        mongoUsed: mongoProductsUsed || mongoFarmerUsed || mongoOrdersUsed,
         liveFactsText: factLines.join("\n")
     };
 }

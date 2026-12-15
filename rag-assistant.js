@@ -98,14 +98,38 @@
             return msg;
         }
 
-        function getModeBadge(data) {
-            const mode = data?.mode || "";
-            if (mode === "hybrid_rag_gemini") return '<span class="bm-mode-badge is-hybrid">🌿✨ Hybrid: B Market + Gemini</span>';
-            if (mode === "gemini_external") return '<span class="bm-mode-badge is-gemini">✨ Gemini General AI</span>';
-            if (mode === "rag+live_db") return '<span class="bm-mode-badge">🌿 B Market RAG + Live DB</span>';
-            if (mode === "rag") return '<span class="bm-mode-badge">🌿 B Market RAG</span>';
-            if (mode.includes("fallback")) return '<span class="bm-mode-badge is-fallback">⚡ RAG Fallback</span>';
-            return "";
+        function buildSourceIndicatorsHtml(data) {
+            const src = data && typeof data.sources === "object" && !Array.isArray(data.sources)
+                ? data.sources
+                : null;
+            if (!src) return "";
+
+            const rag = Boolean(src.rag);
+            const gemini = Boolean(src.gemini);
+            const mongodb = Boolean(src.mongodb);
+            const ollama = Boolean(src.ollama);
+
+            const badges = [];
+
+            if (rag && gemini && mongodb && !ollama) {
+                badges.push('<span class="bm-source-pill is-hybrid">🟣 RAG + Gemini + Live Database</span>');
+            } else {
+                if (rag) {
+                    badges.push('<span class="bm-source-pill is-rag">🟢 B Market RAG</span>');
+                }
+                if (gemini) {
+                    badges.push('<span class="bm-source-pill is-gemini">🔵 Gemini AI</span>');
+                }
+                if (ollama) {
+                    badges.push('<span class="bm-source-pill is-ollama">🟠 Local AI (Ollama)</span>');
+                }
+                if (mongodb) {
+                    badges.push('<span class="bm-source-pill is-mongodb">🗄️ Live Database</span>');
+                }
+            }
+
+            if (badges.length === 0) return "";
+            return `<div class="bm-source-indicators" aria-label="Answer sources">${badges.join("")}</div>`;
         }
 
         function appendAiResponse(data) {
@@ -113,7 +137,6 @@
             msg.className = "bm-msg bm-msg-ai";
 
             let extrasHtml = "";
-            const modeBadge = getModeBadge(data);
 
             // Render live MongoDB product chips (current price + stock)
             const liveProducts = data?.liveData?.products || [];
@@ -134,12 +157,14 @@
                 extrasHtml += `<a href="login.html" class="bm-auth-hint-link">🔐 Login to view your orders &rarr;</a>`;
             }
 
-            // Render grounded source citations
-            const sources = Array.isArray(data?.sources) ? data.sources : [];
-            if (sources.length > 0) {
+            // Render clean page reference links without exposing technical scores/logs
+            const rawCitations = Array.isArray(data?.citations)
+                ? data.citations
+                : (Array.isArray(data?.sources) ? data.sources : []);
+            if (rawCitations.length > 0) {
                 const seenUrls = new Set();
-                const sourceTags = sources.slice(0, 3).map(src => {
-                    const title = escapeHtml(src.title || "B Market Source");
+                const sourceTags = rawCitations.slice(0, 3).map(src => {
+                    const title = escapeHtml(src.title || "B Market Page");
                     const rawUrl = src.pageUrl || src.sourceFile || "";
                     const cleanUrl = rawUrl.startsWith("/") ? rawUrl.slice(1) : rawUrl;
                     if (seenUrls.has(cleanUrl + title)) return "";
@@ -154,12 +179,14 @@
                 }
             }
 
+            const sourceIndicatorsHtml = buildSourceIndicatorsHtml(data);
+
             msg.innerHTML = `
                 <div class="bm-msg-bubble">
-                    ${modeBadge}
                     <div>${formatAnswerHtml(data.answer || "No answer returned.")}</div>
                     ${extrasHtml}
                 </div>
+                ${sourceIndicatorsHtml}
             `;
             messagesEl.appendChild(msg);
             scrollToBottom();
