@@ -23,14 +23,35 @@ export function getGeminiStatus() {
     };
 }
 
-function buildSystemInstruction(scope) {
+function buildSystemInstruction(scope, { hasMarketFacts = false } = {}) {
+    const marketRules = hasMarketFacts
+        ? (
+            "\n\nMARKET INTELLIGENCE RULES (MANDATORY):\n" +
+            "- Keep B Market retail selling prices (e.g., pack weights like 100g/250g from [LIVE_DATABASE_FACTS]), " +
+            "external wholesale market prices (Rs/Kg from [EXTERNAL_MARKET_INTELLIGENCE]), and farmer procurement prices strictly SEPARATE.\n" +
+            "- For every external market price shown, always cite its exact source, market location, unit (Rs/Kg), price date, and last-collected timestamp.\n" +
+            "- Never invent external Coffee or Pepper prices. If [EXTERNAL_MARKET_INTELLIGENCE] states Coffee or Pepper market data is UNAVAILABLE, state that clearly.\n" +
+            "- Never present hypothetical/demo prices or make buy/sell recommendations or price forecasts; include the reliability note for short historical windows."
+        )
+        : "";
+
     if (scope === "hybrid") {
         return (
             "You are the B Market AI Assistant. The user's question requires BOTH internal B Market store facts " +
-            "and external/general knowledge. Format your response clearly into two short labeled sections:\n" +
+            "and external/market/general knowledge. Format your response clearly into labeled sections:\n" +
             "1) **B Market Store Facts:** Answer ONLY using the provided [LIVE_DATABASE_FACTS] and [INTERNAL_RAG_SOURCES]. " +
             "Do NOT invent prices, stock counts, delivery rules, or policies that are not explicitly given.\n" +
-            "2) **General Knowledge & Guidance:** Answer the general agriculture, cultivation, nutrition, or informational part helpfully and accurately."
+            "2) **External Market & General Knowledge:** Use [EXTERNAL_MARKET_INTELLIGENCE] (if provided) and accurate general guidance." +
+            marketRules
+        );
+    }
+
+    if (scope === "market") {
+        return (
+            "You are the B Market & Commodity Market Intelligence Assistant. " +
+            "Answer strictly using the provided [EXTERNAL_MARKET_INTELLIGENCE], [LIVE_DATABASE_FACTS], and [INTERNAL_RAG_SOURCES]. " +
+            "Do NOT invent prices, market centres, dates, or forecasts." +
+            marketRules
         );
     }
 
@@ -38,22 +59,28 @@ function buildSystemInstruction(scope) {
         return (
             "You are the B Market Store Assistant. Answer strictly from the provided [LIVE_DATABASE_FACTS] and " +
             "[INTERNAL_RAG_SOURCES]. Never invent B Market product prices, stock levels, return policies, or order details. " +
-            "If the provided context does not contain a detail, state clearly that it is not found in B Market records."
+            "If the provided context does not contain a detail, state clearly that it is not found in B Market records." +
+            marketRules
         );
     }
 
     return (
         "You are a helpful AI assistant integrated into B Market (an organic farm-fresh & auxiliary marketplace from Paderu & Araku Valley). " +
         "Answer general agriculture, coffee/pepper cultivation, nutrition, business, and educational questions clearly and concisely. " +
-        "Do NOT claim or invent B Market store prices, stock counts, order statuses, or internal store policies."
+        "Do NOT claim or invent B Market store prices, stock counts, order statuses, or internal store policies." +
+        marketRules
     );
 }
 
-function buildPrompt({ question, scope, ragContexts = [], liveFactsText = "" }) {
+function buildPrompt({ question, scope, ragContexts = [], liveFactsText = "", marketFactsText = "" }) {
     const sections = [];
 
     if (liveFactsText && liveFactsText.trim()) {
         sections.push(`[LIVE_DATABASE_FACTS]\n${liveFactsText.trim()}`);
+    }
+
+    if (marketFactsText && marketFactsText.trim()) {
+        sections.push(marketFactsText.trim());
     }
 
     if (Array.isArray(ragContexts) && ragContexts.length > 0) {
@@ -113,7 +140,13 @@ async function callWithTimeout(promiseFn, timeoutMs) {
     }
 }
 
-export async function generateWithGemini({ question, scope = "external", ragContexts = [], liveFactsText = "" }) {
+export async function generateWithGemini({
+    question,
+    scope = "external",
+    ragContexts = [],
+    liveFactsText = "",
+    marketFactsText = ""
+}) {
     const statusInfo = getGeminiStatus();
     const apiKey = getApiKey();
 
@@ -125,8 +158,9 @@ export async function generateWithGemini({ question, scope = "external", ragCont
         };
     }
 
-    const systemInstruction = buildSystemInstruction(scope);
-    const prompt = buildPrompt({ question, scope, ragContexts, liveFactsText });
+    const hasMarketFacts = Boolean(marketFactsText && marketFactsText.trim());
+    const systemInstruction = buildSystemInstruction(scope, { hasMarketFacts });
+    const prompt = buildPrompt({ question, scope, ragContexts, liveFactsText, marketFactsText });
     let activeModel = statusInfo.model;
     const timeoutMs = statusInfo.timeoutMs;
     const maxAttempts = 2;

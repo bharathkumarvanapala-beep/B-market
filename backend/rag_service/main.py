@@ -57,6 +57,7 @@ class QueryRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     min_score: float | None = Field(default=None, ge=0.0, le=1.0)
     live_facts: str | None = Field(default=None, max_length=4000)
+    market_facts: str | None = Field(default=None, max_length=6000)
 
 
 @app.get("/health")
@@ -216,6 +217,7 @@ async def generate(payload: QueryRequest):
             question=payload.question,
             contexts=matches,
             live_facts=payload.live_facts,
+            market_facts=payload.market_facts,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Ollama generation failed: {exc}") from exc

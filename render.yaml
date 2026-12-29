@@ -22,4 +22,10 @@ services:
         sync: false
       - key: FRONTEND_URL
         value: https://bmrket.netlify.app
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: MARKET_AGENT_URL
+        sync: false
+      - key: MARKET_AGENT_TOKEN
+        sync: false
 

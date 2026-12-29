@@ -108,6 +108,7 @@
             const gemini = Boolean(src.gemini);
             const mongodb = Boolean(src.mongodb);
             const ollama = Boolean(src.ollama);
+            const marketAgent = Boolean(src.marketAgent);
 
             const badges = [];
 
@@ -126,6 +127,10 @@
                 if (mongodb) {
                     badges.push('<span class="bm-source-pill is-mongodb">🗄️ Live Database</span>');
                 }
+            }
+
+            if (marketAgent) {
+                badges.push('<span class="bm-source-pill is-market-agent">📊 Market Intelligence</span>');
             }
 
             if (badges.length === 0) return "";
@@ -150,6 +155,29 @@
                     return `<a href="${href}"${targetAttr} class="bm-live-pill${outCls}">₹${escapeHtml(p.price)}/${escapeHtml(p.unit || "kg")} &bull; ${escapeHtml(p.name)} (${escapeHtml(stockLabel)})</a>`;
                 }).join("");
                 extrasHtml += `<div class="bm-live-cards">${pills}</div>`;
+            }
+
+            // Render verified external Coffee & Pepper market reference chips (strictly separate from B Market retail)
+            const mkt = data?.marketData;
+            if (mkt && typeof mkt === "object") {
+                const mktItems = [
+                    ...(Array.isArray(mkt.coffee) ? mkt.coffee : []),
+                    ...(Array.isArray(mkt.pepper) ? mkt.pepper : [])
+                ];
+                if (mkt.available && mktItems.length > 0) {
+                    const mktPills = mktItems.slice(0, 3).map(item => {
+                        const pctStr = item.overallPctDiff !== null && item.overallPctDiff !== undefined
+                            ? ` (${item.overallPctDiff >= 0 ? "+" : ""}${item.overallPctDiff}%)`
+                            : "";
+                        return `<span class="bm-market-pill">📊 ${escapeHtml(item.grade)} ${escapeHtml(item.product)}: ₹${escapeHtml(Number(item.pricePerKg).toFixed(2))}/${escapeHtml(item.unit || "Rs/Kg")} &bull; ${escapeHtml(item.marketLocation)} &bull; ${escapeHtml(item.priceDate)}${escapeHtml(pctStr)}</span>`;
+                    }).join("");
+                    const updatedStr = mkt.lastUpdated ? new Date(mkt.lastUpdated).toLocaleString() : "";
+                    const staleNote = mkt.stale ? " (Cached)" : "";
+                    const metaHtml = `<div class="bm-market-meta">External Official Reference (${escapeHtml(mktItems[0].source || "Spices Board")})${updatedStr ? ` &bull; Updated: ${escapeHtml(updatedStr)}` : ""}${staleNote}</div>`;
+                    extrasHtml += `<div class="bm-market-cards"><div class="bm-market-label">External Wholesale Market Reference</div>${mktPills}${metaHtml}</div>`;
+                } else if (mkt.available === false && mkt.reason) {
+                    extrasHtml += `<div class="bm-market-meta">⚠️ External market data unavailable: ${escapeHtml(mkt.reason)}</div>`;
+                }
             }
 
             // Show login shortcut when user asks for private order info while logged out

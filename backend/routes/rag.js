@@ -9,6 +9,7 @@ import * as liveDataService from "../services/liveDataService.js";
 import * as ragClient from "../services/ragClient.js";
 import * as geminiService from "../services/geminiService.js";
 import * as aiResponseManager from "../services/aiResponseManager.js";
+import * as marketAgentClient from "../services/marketAgentClient.js";
 
 const router = Router();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -63,7 +64,7 @@ async function legacyKeywordAsk(question) {
         .slice(0, 5);
 }
 
-// GET /api/rag/health - Non-sensitive health diagnostics for RAG service, ChromaDB, Ollama & MongoDB
+// GET /api/rag/health - Non-sensitive health diagnostics for RAG service, ChromaDB, Ollama, MongoDB & Market Agent
 router.get("/health", async (_req, res) => {
     let ragServiceHealth = null;
     let ragError = null;
@@ -73,14 +74,43 @@ router.get("/health", async (_req, res) => {
         ragError = err.message;
     }
 
+    const marketAgentHealth = await marketAgentClient.checkMarketAgentHealth();
+
     res.status(ragServiceHealth ? 200 : 503).json({
         success: Boolean(ragServiceHealth),
         service: "B Market RAG & AI Gateway",
         database: mongoose.connection.readyState === 1 ? "connected" : "fallback_catalog",
         ragService: ragServiceHealth,
         gemini: geminiService.getGeminiStatus(),
+        marketAgent: {
+            ...marketAgentClient.getMarketAgentConfigStatus(),
+            ...marketAgentHealth
+        },
         ragError
     });
+});
+
+// GET /api/rag/market/prices - Read-only verified external Coffee & Pepper market prices
+router.get("/market/prices", async (_req, res) => {
+    try {
+        const snapshot = await marketAgentClient.fetchVerifiedMarketSnapshot();
+        res.status(snapshot.available ? 200 : 503).json({
+            success: snapshot.available,
+            stale: snapshot.stale,
+            lastCollectedAt: snapshot.lastCollectedAt,
+            fetchedAt: snapshot.fetchedAt,
+            officialNotice: snapshot.officialNotice,
+            coffeeAvailable: snapshot.coffeeAvailable,
+            coffeeNotice: snapshot.coffeeNotice,
+            pepperAvailable: snapshot.pepperAvailable,
+            coffee: snapshot.coffeePrices,
+            pepper: snapshot.pepperPrices,
+            spreads: snapshot.spreads,
+            reason: snapshot.reason
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
 });
 
 // GET /api/rag/live/products - Read-only live MongoDB prices, stock, and availability

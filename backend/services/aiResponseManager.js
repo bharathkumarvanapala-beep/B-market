@@ -1,6 +1,7 @@
 import * as liveDataService from "./liveDataService.js";
 import * as ragClient from "./ragClient.js";
 import * as geminiService from "./geminiService.js";
+import * as marketAgentClient from "./marketAgentClient.js";
 
 const INTERNAL_STORE_RE =
     /\b(b\s*market|bmarket|paderu|araku|this site|this website|your store|return policy|refund|delivery|shipping|upi|gpay|phonepe|paytm|cod|cash on delivery|payment|checkout|cart|order|orders|bm-\d+|tracking|track|enquiry|contact|whatsapp|7981850491|bharath|auxiliary|amazon|flipkart|stock|in stock|available|availability|price|prices|cost|how much|sell|selling|buy)\b/i;
@@ -10,6 +11,31 @@ const EXTERNAL_KNOWLEDGE_RE =
 
 const CATALOG_PRODUCT_WORD_RE =
     /\b(mango|mangoes|coffee|honey|millet|millets|tamarind|rice|apple|banana|tomato|pepper|spice|spices|almond|almonds|walnut|dates|raisins|jaggery|garlic|turmeric|basmati|tea|ghee|oil|fruit|fruits|vegetable|vegetables|grain|grains|cocopeat|gardening|product|products)\b/i;
+
+const MARKET_COMMODITY_RE =
+    /\b(coffee|arabica|robusta|pepper|black pepper|garbled|ungarbled|spices\s*board|ipsta)\b/i;
+
+const MARKET_INTELLIGENCE_RE =
+    /\b(market\s*(?:price|prices|rate|rates|trend|trends|history|historical|data|analysis|report|benchmark|update|summary)|spices\s*board|ipsta|cochin|kochi|garbled|ungarbled|spread|historical|history|trend|trends|fluctuat(?:e|ion|ions)|compare|comparison|benchmark|mandi|auction|wholesale\s*(?:price|prices|rate|rates)|external\s*(?:coffee|pepper|market|price|prices|rate|rates)|price\s*(?:change|changes|movement|history|trend)|rising|falling)\b/i;
+
+export function classifyMarketIntent(question) {
+    const q = String(question || "").trim();
+    const withoutBrand = q.replace(/\bb\s*market\b/gi, " ").replace(/\bbmarket\b/gi, " ");
+    const hasCommodity = MARKET_COMMODITY_RE.test(withoutBrand);
+    const hasMarketSignal = MARKET_INTELLIGENCE_RE.test(withoutBrand);
+    const needsMarketData = hasCommodity && hasMarketSignal;
+    const asksCoffee = /\b(coffee|arabica|robusta)\b/i.test(withoutBrand);
+    const asksPepper = /\b(pepper|garbled|ungarbled|spices\s*board|ipsta)\b/i.test(withoutBrand);
+    const asksComparison =
+        /\b(compare|comparison|vs\.?|versus|difference|b\s*market|bmarket|our\s+price|selling\s+price|store\s+price|retail)\b/i.test(q);
+
+    return {
+        needsMarketData,
+        asksCoffee,
+        asksPepper,
+        asksComparison
+    };
+}
 
 export function classifyQuestion(question) {
     const q = String(question || "").trim();
@@ -88,12 +114,13 @@ function mapCitations(matches) {
     }));
 }
 
-function buildSourceFlags({ rag = false, gemini = false, mongodb = false, ollama = false } = {}) {
+function buildSourceFlags({ rag = false, gemini = false, mongodb = false, ollama = false, marketAgent = false } = {}) {
     return {
         rag: Boolean(rag),
         gemini: Boolean(gemini),
         mongodb: Boolean(mongodb),
-        ollama: Boolean(ollama)
+        ollama: Boolean(ollama),
+        marketAgent: Boolean(marketAgent)
     };
 }
 
@@ -103,6 +130,7 @@ function deriveActualRoute(flags, suffix = "") {
     if (flags.gemini) active.push("gemini");
     if (flags.mongodb) active.push("mongodb");
     if (flags.ollama) active.push("ollama");
+    if (flags.marketAgent) active.push("market_agent");
 
     if (active.length === 0) {
         return suffix || "no_source";
@@ -125,43 +153,261 @@ function formatLiveDataPayload(liveContext) {
     };
 }
 
+function formatMarketDataPayload(snapshot) {
+    if (!snapshot) return null;
+    return {
+        available: Boolean(snapshot.available),
+        stale: Boolean(snapshot.stale),
+        reason: snapshot.reason || null,
+        lastUpdated: snapshot.lastCollectedAt || null,
+        fetchedAt: snapshot.fetchedAt || null,
+        coffeeAvailable: Boolean(snapshot.coffeeAvailable),
+        coffeeNotice: snapshot.coffeeNotice || null,
+        pepperAvailable: Boolean(snapshot.pepperAvailable),
+        coffee: snapshot.coffeePrices || [],
+        pepper: (snapshot.pepperSeries || []).map(s => ({
+            product: "Black Pepper",
+            grade: s.grade,
+            pricePerKg: s.latestPrice,
+            prevPricePerKg: s.previousPrice,
+            latestAbsDiff: s.latestAbsDiff,
+            latestPctDiff: s.latestPctDiff,
+            overallAbsDiff: s.overallAbsDiff,
+            overallPctDiff: s.overallPctDiff,
+            periodMean: s.periodMean,
+            highestPrice: s.highestPrice,
+            highestDate: s.highestDate,
+            lowestPrice: s.lowestPrice,
+            lowestDate: s.lowestDate,
+            unit: s.unit,
+            currency: "INR",
+            priceDate: s.latestDate,
+            lastUpdated: s.retrievedAt || snapshot.lastCollectedAt || null,
+            marketLocation: s.marketLocation,
+            source: s.source,
+            trend: s.trendLabel,
+            validObservations: s.validObservations,
+            reliabilityNote: s.reliabilityNote
+        })),
+        spreads: snapshot.spreads || [],
+        notice: snapshot.officialNotice || ""
+    };
+}
+
+function buildMarketFallbackAnswer(snapshot, liveContext, ragMatches, marketIntent) {
+    const lines = [];
+
+    if (liveContext?.liveProducts?.length > 0) {
+        lines.push("**B Market Retail Selling Prices (Live Store Catalog):**");
+        for (const p of liveContext.liveProducts.slice(0, 4)) {
+            const stockState = p.available ? `${p.stock} ${p.unit} in stock` : "Out of stock";
+            lines.push(`- ${p.name}: ₹${p.price}/${p.unit} (${stockState})`);
+        }
+    }
+
+    if (!snapshot || !snapshot.available) {
+        lines.push(
+            `**External Market Intelligence:** Currently unavailable (${snapshot?.reason || "service unreachable"}). ` +
+            "Verified external Coffee and Pepper market prices cannot be displayed right now."
+        );
+    } else {
+        if (marketIntent.asksCoffee && !snapshot.coffeeAvailable) {
+            lines.push(`**External Coffee Market Prices:** ${snapshot.coffeeNotice}`);
+        }
+        if (snapshot.pepperSeries.length > 0) {
+            lines.push("**Verified External Black Pepper Market Prices (Wholesale Reference — Separate from B Market Retail):**");
+            for (const s of snapshot.pepperSeries) {
+                const overallPct = s.overallPctDiff !== null ? ` (${s.overallPctDiff >= 0 ? "+" : ""}${s.overallPctDiff}%)` : "";
+                lines.push(
+                    `- ${s.grade} Pepper | ${s.marketLocation} | Source: ${s.source}: ` +
+                    `₹${Number(s.latestPrice).toFixed(2)} ${s.unit} on ${s.latestDate} ` +
+                    `| Trend: ${s.trendLabel}${overallPct} | Updated: ${s.retrievedAt || snapshot.lastCollectedAt || "N/A"}`
+                );
+                if (s.reliabilityNote) {
+                    lines.push(`  _${s.reliabilityNote}_`);
+                }
+            }
+        }
+        if (snapshot.spreads.length > 0) {
+            for (const sp of snapshot.spreads) {
+                const loc = [sp.market_centre, sp.state].filter(Boolean).join(", ");
+                lines.push(
+                    `- Garbled vs Ungarbled Spread (${loc}, ${sp.garbled_date}): ` +
+                    `₹${sp.spread >= 0 ? "+" : ""}${sp.spread} ${sp.unit} (${sp.pct_diff ?? "N/A"}%)`
+                );
+            }
+        }
+        if (snapshot.stale && snapshot.reason) {
+            lines.push(`_${snapshot.reason}_`);
+        }
+    }
+
+    if (ragMatches?.length > 0) {
+        lines.push("**Related B Market Information:**");
+        for (const m of ragMatches.slice(0, 2)) {
+            const title = m.title || m.metadata?.title || "B Market Document";
+            const snippet = (m.snippet || m.text || "").replace(/\s+/g, " ").trim().slice(0, 180);
+            lines.push(`- ${title}: ${snippet}...`);
+        }
+    }
+
+    return lines.join("\n");
+}
+
 export async function handleAiQuestion({ question, user = null, legacyKeywordAsk = null }) {
     const scope = classifyQuestion(question);
+    const marketIntent = classifyMarketIntent(question);
+    const shouldFetchInternal = scope !== "external" || marketIntent.asksComparison;
 
     // 1. Live MongoDB facts (only when relevant + authorization enforced for orders)
-    const liveContext =
-        scope === "external"
-            ? { liveProducts: [], productDataSource: null, farmerListings: null, orderResult: null, mongoUsed: false, liveFactsText: "" }
-            : await liveDataService.retrieveLiveContextForQuestion(question, user);
+    const liveContextPromise = shouldFetchInternal
+        ? liveDataService.retrieveLiveContextForQuestion(question, user)
+        : Promise.resolve({ liveProducts: [], productDataSource: null, farmerListings: null, orderResult: null, mongoUsed: false, liveFactsText: "" });
 
     // 2. Semantic ChromaDB retrieval for internal & hybrid questions
-    let ragMatches = [];
-    let ragAvailable = false;
-    let ragChunkCount = 0;
-
-    if (scope !== "external") {
+    const ragSearchPromise = (async () => {
+        if (!shouldFetchInternal) {
+            return { ragMatches: [], ragAvailable: false, ragChunkCount: 0 };
+        }
         try {
             const ragHealth = await ragClient.checkRagHealth();
-            ragChunkCount = ragHealth?.chroma?.chunkCount || 0;
-            ragAvailable = Boolean(ragHealth?.ok);
+            const ragChunkCount = ragHealth?.chroma?.chunkCount || 0;
+            const ragAvailable = Boolean(ragHealth?.ok);
+            let ragMatches = [];
             if (ragAvailable && ragChunkCount > 0) {
                 const searchRes = await ragClient.searchRagKnowledge(question, 5);
                 ragMatches = searchRes?.matches || [];
             }
+            return { ragMatches, ragAvailable, ragChunkCount };
         } catch (_err) {
-            ragAvailable = false;
+            return { ragMatches: [], ragAvailable: false, ragChunkCount: 0 };
         }
-    }
+    })();
 
+    // 3. Verified Coffee & Pepper Market Intelligence (server-to-server, verified_only=true)
+    const marketPromise = marketIntent.needsMarketData
+        ? marketAgentClient.fetchVerifiedMarketSnapshot()
+        : Promise.resolve(null);
+
+    const [liveContext, ragState, marketSnapshot] = await Promise.all([
+        liveContextPromise,
+        ragSearchPromise,
+        marketPromise
+    ]);
+
+    const { ragMatches, ragAvailable, ragChunkCount } = ragState;
     const citations = mapCitations(ragMatches);
     const liveData = formatLiveDataPayload(liveContext);
+    const marketData = formatMarketDataPayload(marketSnapshot);
     const mongoUsed = Boolean(liveContext.mongoUsed);
     const ragUsed = ragMatches.length > 0;
+    const marketUsed = Boolean(marketSnapshot && marketSnapshot.available);
     const hasInternalEvidence =
         ragUsed ||
         (liveContext.liveProducts && liveContext.liveProducts.length > 0) ||
         Boolean(liveContext.farmerListings) ||
         Boolean(liveContext.orderResult);
+
+    // =========================================================================
+    // ROUTE M: EXTERNAL COFFEE & PEPPER MARKET INTELLIGENCE (+ OPTIONAL STORE)
+    // =========================================================================
+    if (marketIntent.needsMarketData) {
+        const marketFactsText = marketAgentClient.formatMarketFactsText(marketSnapshot);
+        const synthesisScope = hasInternalEvidence ? "hybrid" : "market";
+
+        const geminiMarketRes = await geminiService.generateWithGemini({
+            question,
+            scope: synthesisScope,
+            ragContexts: ragMatches,
+            liveFactsText: liveContext.liveFactsText,
+            marketFactsText
+        });
+
+        if (geminiMarketRes.ok) {
+            const sourceFlags = buildSourceFlags({
+                rag: ragUsed,
+                gemini: true,
+                mongodb: mongoUsed,
+                marketAgent: marketUsed
+            });
+            return {
+                success: true,
+                question,
+                answer: geminiMarketRes.answer,
+                sources: sourceFlags,
+                citations,
+                route: deriveActualRoute(sourceFlags),
+                grounded: marketUsed || ragUsed || mongoUsed,
+                scope: synthesisScope,
+                mode: hasInternalEvidence ? "hybrid_market_gemini" : "market_gemini",
+                geminiUsed: true,
+                model: geminiMarketRes.model,
+                liveData,
+                marketData
+            };
+        }
+
+        if (ragAvailable && ragChunkCount > 0) {
+            try {
+                const ragReply = await ragClient.generateRagAnswer(
+                    question,
+                    liveContext.liveFactsText,
+                    5,
+                    marketFactsText
+                );
+                const replyCitations = mapCitations(
+                    Array.isArray(ragReply.sources) && ragReply.sources.length > 0
+                        ? ragReply.sources
+                        : ragMatches
+                );
+                const ollamaRagUsed = ragUsed || (Array.isArray(ragReply.sources) && ragReply.sources.length > 0);
+                const sourceFlags = buildSourceFlags({
+                    rag: ollamaRagUsed,
+                    mongodb: mongoUsed,
+                    ollama: true,
+                    marketAgent: marketUsed
+                });
+                return {
+                    success: true,
+                    question,
+                    answer: ragReply.answer,
+                    sources: sourceFlags,
+                    citations: replyCitations,
+                    route: deriveActualRoute(sourceFlags),
+                    grounded: marketUsed || ollamaRagUsed || mongoUsed,
+                    scope: synthesisScope,
+                    mode: "market_ollama_fallback",
+                    geminiUsed: false,
+                    fallbackReason: geminiMarketRes.reason,
+                    liveData,
+                    marketData
+                };
+            } catch (_ollamaErr) {
+                // Fall through to deterministic verified market summary
+            }
+        }
+
+        const fallbackFlags = buildSourceFlags({
+            rag: ragUsed,
+            mongodb: mongoUsed,
+            marketAgent: marketUsed
+        });
+        return {
+            success: true,
+            question,
+            answer: buildMarketFallbackAnswer(marketSnapshot, liveContext, ragMatches, marketIntent),
+            sources: fallbackFlags,
+            citations,
+            route: deriveActualRoute(fallbackFlags, marketUsed ? "fallback" : "unavailable"),
+            grounded: marketUsed || ragUsed || mongoUsed,
+            scope: synthesisScope,
+            mode: marketUsed ? "market_verified_fallback" : "market_unavailable_fallback",
+            geminiUsed: false,
+            fallbackReason: geminiMarketRes.reason,
+            liveData,
+            marketData
+        };
+    }
 
     // =========================================================================
     // ROUTE A: EXTERNAL / GENERAL QUESTIONS -> GEMINI PRIMARY, OLLAMA/RAG FALLBACK

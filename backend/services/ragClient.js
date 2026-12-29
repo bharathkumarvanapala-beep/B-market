@@ -107,13 +107,14 @@ export function searchRagKnowledge(question, topK = 5) {
     });
 }
 
-export function generateRagAnswer(question, liveFacts = "", topK = 5) {
+export function generateRagAnswer(question, liveFacts = "", topK = 5, marketFacts = "") {
     return ragFetch("/generate", {
         method: "POST",
         body: {
             question,
             top_k: topK,
-            live_facts: liveFacts || undefined
+            live_facts: liveFacts || undefined,
+            market_facts: marketFacts || undefined
         },
         timeoutMs: 45000
     });

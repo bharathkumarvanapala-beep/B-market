@@ -4,10 +4,12 @@ import httpx
 from . import config
 
 SYSTEM_PROMPT = (
-    "You are the B Market Store Assistant. Answer using ONLY the provided B Market context "
-    "and live database facts. Do not invent prices, stock levels, delivery guarantees, "
-    "or policies. If the provided context does not contain the answer, clearly state that "
-    "the information is not available in B Market records and suggest contacting the team "
+    "You are the B Market Store & Market Assistant. Answer using ONLY the provided B Market context, "
+    "live database facts, and verified external market intelligence. Do not invent prices, stock levels, "
+    "delivery guarantees, policies, or market forecasts. Always keep B Market retail selling prices, "
+    "external wholesale market prices (Rs/Kg), and farmer procurement prices separate, and cite source, "
+    "market location, unit, and date/timestamp for external prices. If information is missing or unavailable, "
+    "clearly state that it is unavailable rather than inventing a price, and suggest contacting the team "
     "via the Contact page or +91 7981850491."
 )
 
@@ -44,8 +46,9 @@ async def generate_grounded_answer(
     question: str,
     contexts: list[dict],
     live_facts: str | None = None,
+    market_facts: str | None = None,
 ) -> dict:
-    """Synthesize a grounded answer from retrieved chunks and optional live DB facts."""
+    """Synthesize a grounded answer from retrieved chunks, live DB facts, and optional market intelligence."""
     context_blocks = []
     for idx, item in enumerate(contexts, start=1):
         meta = item.get("metadata") or {}
@@ -54,6 +57,9 @@ async def generate_grounded_answer(
 
     if live_facts:
         context_blocks.insert(0, f"[LIVE_DATABASE_FACTS]:\n{live_facts}")
+
+    if market_facts:
+        context_blocks.insert(1 if live_facts else 0, market_facts)
 
     if not context_blocks:
         return {
